@@ -301,7 +301,8 @@ export class GitRepository {
   /**
    * Bring the checkout up to date after a commit (#974, #980), for repositories
    * marked as materialized (`receive.denyCurrentBranch=updateInstead`) whose
-   * checked-out branch is `ref`. Under a repository lock, a two-tree
+   * checked-out branch is `ref`, and only from a committed state of the branch
+ * (staged local changes are never moved). Under a repository lock, a two-tree
    * `read-tree -m -u` moves the index and working tree from the index's tree to
    * the branch's tree. Git refuses that move if it would overwrite a local edit,
    * and it leaves untracked files alone. It is idempotent: a sync that was
@@ -322,7 +323,14 @@ export class GitRepository {
       try {
         const from = (await this.run("write-tree", ["write-tree"], { signal })).trim();
         const to = (await this.run("rev-parse", ["rev-parse", `${ref}^{tree}`], { signal })).trim();
-        if (from !== to) await this.run("read-tree", ["read-tree", "-m", "-u", from, to], { signal });
+        if (from === to) return;
+        // Only move a checkout that sits at a committed state of the branch: an
+        // index with staged local changes matches no commit, and is left alone so
+        // the staged edits are never taken as the baseline and discarded (#981).
+        const recent = (await this.run("log", ["log", "--format=%T", "-n", "200", ref], { signal })).split("\n");
+        const empty = (await this.run("hash-object", ["hash-object", "-t", "tree", "--stdin"], { input: "", signal })).trim();
+        if (from !== empty && !recent.includes(from)) return;
+        await this.run("read-tree", ["read-tree", "-m", "-u", from, to], { signal });
       } catch {
         // Local edits (or an unmerged index) block the sync, never the commit.
       }

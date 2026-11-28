@@ -267,3 +267,15 @@ test("parallel commits to a materialized repository all land, and the checkout e
   for (let n = 0; n < 8; n++) assert.equal(readFileSync(join(root, "w", `${n}.json`), "utf8"), String(n));
   assert.equal(git("rev-parse", "HEAD"), await repository.resolve("main"));
 });
+
+test("staged local changes are never discarded by a checkout sync (review on #981)", async () => {
+  const { root, git, repo: repository } = repo();
+  git("config", "receive.denyCurrentBranch", "updateInstead");
+  await repository.commit({ writes: [{ path: "record.json", content: "one" }], message: "first" });
+  writeFileSync(join(root, "record.json"), "staged edit");
+  git("add", "record.json");
+  const second = await repository.commit({ writes: [{ path: "other.json", content: "x" }], message: "second" });
+  assert.equal(await repository.resolve("main"), second.commit, "the commit lands");
+  assert.equal(readFileSync(join(root, "record.json"), "utf8"), "staged edit");
+  assert.match(git("diff", "--cached", "--name-only"), /record\.json/, "the edit is still staged");
+});
