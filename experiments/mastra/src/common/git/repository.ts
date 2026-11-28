@@ -362,11 +362,20 @@ export class GitRepository {
         { signal },
       );
       if (materialized.trim() === "updateInstead") {
-        await this.run(
-          "push",
-          ["push", "--porcelain", `--force-with-lease=${ref}:${parent ?? ""}`, ".", `${commit}:${ref}`],
-          { signal },
-        );
+        try {
+          await this.run(
+            "push",
+            ["push", "--porcelain", `--force-with-lease=${ref}:${parent ?? ""}`, ".", `${commit}:${ref}`],
+            { signal },
+          );
+        } catch (error) {
+          // A lost race (the branch moved since `parent`) is a conflict, as with
+          // update-ref, so callers retry from the new head. Any other rejection,
+          // such as uncommitted edits in the checkout, stays a technical failure.
+          if (error instanceof GitError && error.code === "failed" && (await this.resolve(ref, signal)) !== parent)
+            throw new GitError("conflict", "push", error.exitCode);
+          throw error;
+        }
       } else {
         await this.run("update-ref", ["update-ref", "-m", "commit", ref, commit, parent ?? NO_COMMIT], { signal });
       }

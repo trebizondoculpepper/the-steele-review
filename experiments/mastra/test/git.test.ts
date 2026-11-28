@@ -225,3 +225,24 @@ test("materializes committed records and preserves worktree edits", async () => 
   assert.equal(await repository.resolve("main"), first.commit);
   assert.equal(readFileSync(join(root, "record.json"), "utf8"), "local edit");
 });
+
+test("in a materialized repository a lost race is still a conflict, never a lost commit (#974)", async () => {
+  const { root, git, repo: repository } = repo();
+  git("config", "receive.denyCurrentBranch", "updateInstead");
+  const first = await repository.commit({ writes: [{ path: "a.json", content: "1" }], message: "first" });
+  const second = await repository.commit({ parent: first.commit, writes: [{ path: "a.json", content: "2" }], message: "second" });
+  const stale = await gitError(repository.commit({ parent: first.commit, writes: [{ path: "b.json", content: "x" }], message: "stale" }));
+  assert.equal(stale.code, "conflict");
+  assert.equal(await repository.resolve("main"), second.commit);
+  assert.equal(readFileSync(join(root, "a.json"), "utf8"), "2");
+});
+
+test("in a materialized repository the reference-transaction hook still runs after each commit (#974)", async () => {
+  const { root, git, repo: repository } = repo();
+  git("config", "receive.denyCurrentBranch", "updateInstead");
+  const marker = join(root, ".git", "hook-ran");
+  writeFileSync(join(root, ".git", "hooks", "reference-transaction"), `#!/bin/sh\n[ "$1" = committed ] && cat >> "${marker}"\nexit 0\n`, { mode: 0o755 });
+  const r = await repository.commit({ writes: [{ path: "a.json", content: "1" }], message: "first" });
+  assert.match(readFileSync(marker, "utf8"), new RegExp(`${r.commit} refs/heads/main`));
+  assert.equal(git("status", "--porcelain"), "", "the hook's own files stay out of the tree");
+});
