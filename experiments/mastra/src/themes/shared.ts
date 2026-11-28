@@ -122,6 +122,12 @@ export async function linkProposals(request: LinkRequest, options: LinkOptions, 
   const now = (options.now ?? (() => new Date()))().toISOString();
   const head = await repo.resolve(branch);
   if (!head) return { outcome: "rejected", reason: "empty-repository" };
+  // Old per-source theme records under themes/ would fail the new strict mapping
+  // and block the index rebuild; they must be replaced by a commit first (#987).
+  const legacy = (await repo.listFiles(head, THEMES).catch(() => []))
+    .map((f) => f.path)
+    .filter((p) => p !== `${THEMES}/collection.json` && !/^themes\/[0-9a-f]{16}\/theme\.json$/.test(p));
+  if (legacy.length) return { outcome: "rejected", reason: "legacy-theme-records-present", details: legacy.slice(0, 20) };
   const paths = [...new Set(request.proposals)];
   if (paths.length === 0) return { outcome: "rejected", reason: "no-proposals" };
   const bad = paths.filter((p) => !PROPOSAL_PATH.test(p));

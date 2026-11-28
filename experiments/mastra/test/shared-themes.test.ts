@@ -85,3 +85,10 @@ test("linking refuses invalid, missing or already-linked proposals and never mer
   const linked = await linkedProposals(repo, (await repo.resolve("main"))!);
   assert.ok(!linked.has(b.themes[0]!.path));
 });
+
+test("linking refuses while legacy per-source records remain under themes/", async () => {
+  const { repo, a } = await twoSources();
+  await repo.commit({ writes: [{ path: "themes/substack/x/y/op/abcdefabcdefabcd.json", content: "{}" }], message: "legacy" });
+  const r = await linkProposals({ title: "T", description: "D", proposals: [a.themes[0]!.path] }, { repo });
+  assert.equal(r.outcome === "rejected" && r.reason, "legacy-theme-records-present");
+});
