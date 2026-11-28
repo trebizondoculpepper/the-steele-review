@@ -153,7 +153,7 @@ test("callers depend only on typed operations: an injected runner sees every Git
   };
   const r = new GitRepository(root, { runner: observing });
   await r.commit({ parent: null, writes: [{ path: "a.json", content: "{}" }], message: "m" });
-  assert.deepEqual(seen, ["read-tree", "hash-object", "update-index", "write-tree", "commit-tree", "config", "update-ref"]);
+  assert.deepEqual(seen, ["read-tree", "hash-object", "update-index", "write-tree", "commit-tree", "update-ref", "config"]);
 });
 
 test("a corrupt object is a technical failure, not absence (review on #950)", async () => {
@@ -207,23 +207,23 @@ test("only src/common/git starts Git: application modules use its typed interfac
   assert.match(indexer, /from "\.\.\/common\/git\/index\.js"/, "the collection indexer imports the shared service");
 });
 
-test("materializes committed records and preserves worktree edits", async () => {
+test("materializes committed records; a local edit is preserved without blocking commits (#974, #980)", async () => {
   const { root, git, repo: repository } = repo();
   git("config", "receive.denyCurrentBranch", "updateInstead");
-  const first = await repository.commit({
-    writes: [{ path: "record.json", content: "one" }],
-    message: "First record",
-  });
+  await repository.commit({ writes: [{ path: "record.json", content: "one" }], message: "First record" });
   assert.equal(readFileSync(join(root, "record.json"), "utf8"), "one");
   assert.equal(git("status", "--porcelain"), "");
 
   writeFileSync(join(root, "record.json"), "local edit");
-  await gitError(repository.commit({
-    writes: [{ path: "record.json", content: "two" }],
-    message: "Second record",
-  }));
-  assert.equal(await repository.resolve("main"), first.commit);
-  assert.equal(readFileSync(join(root, "record.json"), "utf8"), "local edit");
+  const second = await repository.commit({ writes: [{ path: "record.json", content: "two" }], message: "Second record" });
+  assert.equal(await repository.resolve("main"), second.commit, "the commit lands");
+  assert.equal(readFileSync(join(root, "record.json"), "utf8"), "local edit", "the local edit is never overwritten");
+
+  git("checkout", "--", "record.json"); // the edit is reverted (back to the index's version)
+  await repository.commit({ writes: [{ path: "other.json", content: "x" }], message: "Third record" });
+  assert.equal(readFileSync(join(root, "record.json"), "utf8"), "two", "the next commit catches the checkout up");
+  assert.equal(readFileSync(join(root, "other.json"), "utf8"), "x");
+  assert.equal(git("status", "--porcelain"), "");
 });
 
 test("in a materialized repository a lost race is still a conflict, never a lost commit (#974)", async () => {
@@ -245,4 +245,25 @@ test("in a materialized repository the reference-transaction hook still runs aft
   const r = await repository.commit({ writes: [{ path: "a.json", content: "1" }], message: "first" });
   assert.match(readFileSync(marker, "utf8"), new RegExp(`${r.commit} refs/heads/main`));
   assert.equal(git("status", "--porcelain"), "", "the hook's own files stay out of the tree");
+});
+
+test("parallel commits to a materialized repository all land, and the checkout ends clean at the branch head (#980)", async () => {
+  const { root, git, repo: repository } = repo();
+  git("config", "receive.denyCurrentBranch", "updateInstead");
+  await repository.commit({ writes: [{ path: "seed.json", content: "0" }], message: "seed" });
+  // Each writer retries from the new head on a conflict, as the extraction engine does.
+  const writer = async (n: number) => {
+    for (;;) {
+      const parent = await repository.resolve("main");
+      try {
+        return await repository.commit({ parent, writes: [{ path: `w/${n}.json`, content: String(n) }], message: `writer ${n}` });
+      } catch (error) {
+        if (!(error instanceof GitError && error.code === "conflict")) throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, (_, n) => writer(n)));
+  assert.equal(git("status", "--porcelain"), "", "no race residue in the index or working tree");
+  for (let n = 0; n < 8; n++) assert.equal(readFileSync(join(root, "w", `${n}.json`), "utf8"), String(n));
+  assert.equal(git("rev-parse", "HEAD"), await repository.resolve("main"));
 });
