@@ -114,7 +114,12 @@ export function inputsIdentity(inputs: SummaryInputs): string {
 }
 
 export interface SourceSummary {
-  schema: "source-summary-v1";
+  /**
+   * `source-summary-v2` for summaries written from claim and theme inputs (#972,
+   * #977). Earlier records keep `source-summary-v1`, including the few written
+   * with `inputs` before this label was corrected; both are read alike.
+   */
+  schema: "source-summary-v1" | "source-summary-v2";
   summaryId: string;
   operation: string;
   summary: string;
@@ -220,7 +225,7 @@ export async function summariseSource(ref: SourceRef, options: SummariseOptions)
             {
               id: summaryId,
               doc: {
-                schema: "source-summary-v1",
+                schema: "source-summary-v2",
                 summaryId,
                 operation: ctx.operation,
                 summary: text,
