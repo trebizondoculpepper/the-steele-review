@@ -7,6 +7,7 @@ import { pollSubstackFeedsWorkflow } from "./workflows/poll-substack-feeds.js";
 import { proposeThemesWorkflow } from "./workflows/propose-themes.js";
 import { extractClaimsWorkflow } from "./workflows/extract-claims.js";
 import { rescueTranscriptsWorkflow } from "./workflows/rescue-transcripts.js";
+import { linkThemeProposalsWorkflow } from "./workflows/link-theme-proposals.js";
 /**
  * Mastra track of the n8n versus Mastra experiment (#911, #918).
  *
@@ -29,6 +30,7 @@ export const mastra = new Mastra({
     proposeThemes: proposeThemesWorkflow,
     extractClaims: extractClaimsWorkflow,
     rescueTranscripts: rescueTranscriptsWorkflow,
+    linkThemeProposals: linkThemeProposalsWorkflow,
   },
   storage: new LibSQLStore({
     id: "steele-exp-mastra",

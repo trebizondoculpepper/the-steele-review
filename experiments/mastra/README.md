@@ -270,17 +270,30 @@ Limits on what the fetcher downloads:
 **Where results are saved:**
 
 ```
-themes/<platform>/<source>/<item>/<operation>/<themeId>.json   one per valid proposal (indexed)
-themes/<platform>/<source>/<item>/<operation>/operation.meta   outcome, rejected proposals, warnings, usage, timings
+theme-proposals/<platform>/<source>/<item>/<operation>/<proposalId>.json   one per valid proposal (indexed)
+theme-proposals/<platform>/<source>/<item>/<operation>/operation.meta      outcome, rejected proposals, warnings, usage, timings
 ```
 
 **Reuse and identity:**
-- The operation ID hashes the exact source blob, the prompt identity and the model. A retry or replay of a completed operation reuses the saved result, with no model call and no commit.
+- The operation ID hashes the exact source blob, the prompt identity, the model and the proposal schema (`theme-proposal-v2`). A retry or replay of a completed operation reuses the saved result, with no model call and no commit.
 - A failed model call is recorded as `model-failed` and completed by the next run, up to 3 attempts per operation. Output cut off at the token limit counts as a failure (`output-limit`), not as "no valid themes".
 - A changed source version gets its own operation.
-- Theme IDs hash the source blob and the normalised title, so they are stable across retries.
+- Proposal IDs hash the source blob and the normalised title, so they are stable across retries.
 
-**Output:** the step returns the operation, the outcome (`proposed`, `partial`, `none-valid`, `skipped` or `model-failed`), the theme IDs and titles, the rejected proposals, warnings, usage and timings.
+**Output:** the step returns the operation, the outcome (`proposed`, `partial`, `none-valid`, `skipped` or `model-failed`), the proposal IDs and titles, the rejected proposals, warnings, usage and timings.
+
+## Shared themes (#987)
+
+A theme proposal is source-derived: it records one source revision, its evidence and the extraction operation. A shared theme is source-independent and lives in its own directory:
+
+```
+themes/<themeId>/theme.json   schema theme-v1 (indexed)
+```
+
+- **ID:** a random 16-hex ID assigned when the theme is created. It never depends on a source or a title, so it stays stable as proposals are added.
+- **Links:** the theme lists the proposals it covers, each with its path, proposal ID, operation, source commit, blob, source and item. A proposal belongs to at most one theme. Proposals that no theme lists stay unmapped, which is the normal state after extraction.
+- **Linking is reviewed:** **_M_ Link Theme Proposals** (`linkThemeProposals`) takes `{themeId?, title?, description?, proposals: [paths]}`. Without `themeId` it creates a theme (title and description required); with one it adds to that theme. Every path must be a committed `theme-proposal-v2` record. Similar titles alone never merge proposals; nothing links automatically.
+- **Summaries** read a source's proposals (its theme operation), not shared themes.
 
 ## Claim utterances (#961)
 

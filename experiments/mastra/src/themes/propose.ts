@@ -27,24 +27,29 @@ export { MAX_MODEL_ATTEMPTS, MAX_SOURCE_CHARS, type SourceRef };
  * invented quote rejects the whole proposal). Valid proposals are saved even
  * when others are rejected:
  *
- *   themes/<platform>/<source>/<item>/<operation>/<themeId>.json   (indexed)
- *   themes/<platform>/<source>/<item>/<operation>/operation.meta   (not indexed)
+ *   theme-proposals/<platform>/<source>/<item>/<operation>/<proposalId>.json   (indexed)
+ *   theme-proposals/<platform>/<source>/<item>/<operation>/operation.meta      (not indexed)
  *
- * Theme IDs hash the source blob and the normalised title, so they are stable.
+ * Proposal IDs hash the source blob and the normalised title, so they are
+ * stable. A proposal is source-derived; it is not a shared theme. Shared,
+ * source-independent themes live in `themes/<themeId>/` (#987, see shared.ts)
+ * and link reviewed proposals explicitly. A proposal may stay unmapped.
  */
 
-export const THEMES = "themes";
+export const PROPOSALS = "theme-proposals";
+/** Folded into the operation identity: proposals moved collection and schema in #987. */
+export const PROPOSAL_IDENTITY = "theme-proposal-v2";
 export const PROMPT_NAME = "theme-proposals-v1";
 export const DEFAULT_THEME_MODEL = "deepseek/deepseek-v4.1-flash";
 export const MAX_THEMES = 8;
 
-export const THEMES_DECLARATION = {
+export const PROPOSALS_DECLARATION = {
   mappingVersion: 1,
   mapping: {
     dynamic: "strict",
     properties: {
       schema: { type: "keyword" },
-      themeId: { type: "keyword" },
+      proposalId: { type: "keyword" },
       operation: { type: "keyword" },
       rank: { type: "integer" },
       title: { type: "text" },
@@ -70,8 +75,8 @@ export const THEMES_DECLARATION = {
 } as const;
 
 export interface ThemeProposal {
-  schema: "theme-proposal-v1";
-  themeId: string;
+  schema: "theme-proposal-v2";
+  proposalId: string;
   operation: string;
   rank: number;
   title: string;
@@ -89,7 +94,7 @@ export interface ProposeResult {
   operation: string;
   outcome: SharedMeta["outcome"];
   reused: boolean;
-  themes: Array<{ themeId: string; title: string; path: string }>;
+  themes: Array<{ proposalId: string; title: string; path: string }>;
   rejected: Rejection[];
   warnings: string[];
   usage: Usage;
@@ -142,8 +147,8 @@ function validate(raw: unknown, sourceNormalised: string): { valid: Array<{ rank
 export async function proposeThemes(ref: SourceRef, options: ProposeOptions): Promise<ProposeResult> {
   const result = await runOperation<ThemeProposal>(
     {
-      collection: THEMES,
-      declaration: THEMES_DECLARATION,
+      collection: PROPOSALS,
+      declaration: PROPOSALS_DECLARATION,
       metaSchema: "theme-operation-v1",
       promptName: PROMPT_NAME,
       maxTokens: 3000,
@@ -158,10 +163,10 @@ export async function proposeThemes(ref: SourceRef, options: ProposeOptions): Pr
         return {
           rejected,
           docs: valid.map((v) => {
-            const themeId = sha256(`${ctx.source.blob}\n${v.title.toLowerCase()}`).slice(0, 16);
+            const proposalId = sha256(`${ctx.source.blob}\n${v.title.toLowerCase()}`).slice(0, 16);
             const doc: ThemeProposal = {
-              schema: "theme-proposal-v1",
-              themeId,
+              schema: "theme-proposal-v2",
+              proposalId,
               operation: ctx.operation,
               rank: v.rank,
               title: v.title,
@@ -172,20 +177,20 @@ export async function proposeThemes(ref: SourceRef, options: ProposeOptions): Pr
               model: ctx.model,
               createdAt: ctx.createdAt,
             };
-            return { id: themeId, doc };
+            return { id: proposalId, doc };
           }),
         };
       },
       label: (doc) => doc.title,
     },
     ref,
-    { repo: options.repo, model: options.model, modelId: options.modelId ?? DEFAULT_THEME_MODEL, branch: options.branch, now: options.now },
+    { repo: options.repo, model: options.model, modelId: options.modelId ?? DEFAULT_THEME_MODEL, branch: options.branch, now: options.now, identityExtra: PROPOSAL_IDENTITY },
   );
   const { items, ...rest } = result;
-  return { ...rest, themes: items.map((i) => ({ themeId: i.id, title: i.label, path: i.path })) };
+  return { ...rest, themes: items.map((i) => ({ proposalId: i.id, title: i.label, path: i.path })) };
 }
 
 /** The theme operation proposeThemes would use for this source and model (no model call). */
 export async function themeOperation(repo: import("../common/git/index.js").GitRepository, ref: SourceRef, modelId: string = DEFAULT_THEME_MODEL) {
-  return expectedOperation(repo, ref, THEMES, PROMPT_NAME, modelId);
+  return expectedOperation(repo, ref, PROPOSALS, PROMPT_NAME, modelId, PROPOSAL_IDENTITY);
 }
