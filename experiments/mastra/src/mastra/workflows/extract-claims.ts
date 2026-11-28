@@ -8,7 +8,7 @@ import { ExtractClaimsInput, ExtractClaimsOutput, extractClaimsStep } from "../s
  * triggered.
  */
 export const extractClaimsWorkflow = createWorkflow({
-  id: "Extract Claims",
+  id: "_M_ Extract Claims",
   description: "Extract Claims: one bounded model call extracts grounded claim utterances from a single retained source version (raw_content path and commit).",
   inputSchema: ExtractClaimsInput,
   outputSchema: ExtractClaimsOutput,

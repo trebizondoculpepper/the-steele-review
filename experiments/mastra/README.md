@@ -12,6 +12,13 @@ This is the Mastra side of the [n8n versus Mastra experiment](../../doc/experime
   ```
 - **Deploy:** run `deploy/deploy.sh`, setting `STEELE_EXP_HOST` and `STEELE_EXP_DIR` from private configuration. It builds the image on the linux/arm64 host and updates the compose stack defined in `deploy/compose.yaml`. That compose file contains only placeholders: the real bind address and directories live in private configuration outside this repository.
 
+## Manual workflow names (#984)
+
+A standalone workflow meant for manual intervention, testing or a targeted rerun has a Studio name starting with the exact prefix `_M_`, so it sorts apart from the main pipeline: **_M_ Extract Claims**, **_M_ Propose Themes** and **_M_ Rescue Transcripts**. **Poll Substack Feeds** is the main workflow and keeps its name even when an operator starts it by hand.
+
+- **What stays the same:** the registry keys used in API paths (`extractClaims`, `proposeThemes`, `rescueTranscripts`), every step ID, and the steps Poll Substack Feeds runs.
+- **What changes:** Mastra has no display name separate from a workflow's `id`, so the prefix is part of the `id`, and the `id` is the name runs are stored under. Runs started before the rename are still stored, under the old name (for example `Extract Claims`), but Studio's run list for the renamed workflow does not show them. Read them from storage with `listWorkflowRuns({ workflowName: "Extract Claims" })` (and likewise for the other two).
+
 ## Inspecting runs
 
 | What | How |
@@ -252,7 +259,7 @@ Limits on what the fetcher downloads:
 
 ## Theme proposals (#960)
 
-**Propose Themes** (`proposeThemes`) runs the `propose-themes` step on its own for one retained source. Its input is `{path, commit}`: a `raw_content/.../article.json` and the commit to read it at.
+**_M_ Propose Themes** (`proposeThemes`) runs the `propose-themes` step on its own for one retained source. Its input is `{path, commit}`: a `raw_content/.../article.json` and the commit to read it at.
 
 **What the step does:**
 - It makes one bounded model call, using `experiments/shared/prompts/theme-proposals-v1.md` and `STEELE_THEME_MODEL`, which defaults to `deepseek/deepseek-v4.1-flash`.
@@ -277,7 +284,7 @@ themes/<platform>/<source>/<item>/<operation>/operation.meta   outcome, rejected
 
 ## Claim utterances (#961)
 
-**Extract Claims** (`extractClaims`) runs the `extract-claims` step on its own for one retained source, given its `{path, commit}`. It is built on the shared extraction operation (`src/extraction/operation.ts`), the same one used by Propose Themes. The operation handles:
+**_M_ Extract Claims** (`extractClaims`) runs the `extract-claims` step on its own for one retained source, given its `{path, commit}`. It is built on the shared extraction operation (`src/extraction/operation.ts`), the same one used by Propose Themes. The operation handles:
 - reuse of a completed result for the same source, prompt and model;
 - a reservation for each attempt before the paid call, at most 3 attempts;
 - recovery from failed or truncated calls;
@@ -316,7 +323,7 @@ What happens in other cases:
 
 ## Claims and themes before the summary (#972)
 
-Poll Substack Feeds now runs four steps: poll → fetch → `extract-new-content` → `summarise-new-content`. For each captured source version, `extract-new-content` runs the claim extractor (#961) and the theme proposer (#960) in parallel against that exact saved revision. Then the summary step summarises it from three things: the retained text, the validated claims and the validated themes. It uses `source-summary-v2`. The manual **Extract Claims** and **Propose Themes** workflows are unchanged. Claims and themes use `STEELE_CLAIM_MODEL` and `STEELE_THEME_MODEL`.
+Poll Substack Feeds now runs four steps: poll → fetch → `extract-new-content` → `summarise-new-content`. For each captured source version, `extract-new-content` runs the claim extractor (#961) and the theme proposer (#960) in parallel against that exact saved revision. Then the summary step summarises it from three things: the retained text, the validated claims and the validated themes. It uses `source-summary-v2`. The manual **_M_ Extract Claims** and **_M_ Propose Themes** workflows are unchanged. Claims and themes use `STEELE_CLAIM_MODEL` and `STEELE_THEME_MODEL`.
 
 The two extractors' outcomes are separate, and each is passed to the summary as an input:
 - **Valid result, including an empty one:** `available`, recorded with its operation ID. An empty result is `none-valid` or `skipped`, and the summary prompt shows it as "(none found)".
@@ -339,7 +346,7 @@ The summaries collection mapping is version 2, which adds `inputs`.
 
 ## Transcript rescue (#954)
 
-**Rescue Transcripts** is a separate, manually triggered workflow; it is never part of Poll Substack Feeds. It handles retained recordings whose publisher-supplied transcript is missing or unusable, for example garbled text, or English speech mis-transcribed as Welsh.
+**_M_ Rescue Transcripts** is a separate, manually triggered workflow; it is never part of Poll Substack Feeds. It handles retained recordings whose publisher-supplied transcript is missing or unusable, for example garbled text, or English speech mis-transcribed as Welsh.
 
 The publisher transcript always comes first. A recording whose supplied transcript passes the English intelligibility check is never transcribed.
 
