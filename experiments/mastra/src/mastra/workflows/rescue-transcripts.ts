@@ -9,7 +9,7 @@ import { RescueTranscriptsInput, RescueTranscriptsOutput, rescueTranscriptsStep 
  * summarises.
  */
 export const rescueTranscriptsWorkflow = createWorkflow({
-  id: "Rescue Transcripts",
+  id: "_M_ Rescue Transcripts",
   description:
     "Rescue Transcripts: transcribe, in English, the audio of retained recordings whose supplied transcript is missing or unusable (at most 3 items and 60 minutes of audio per run). Manually triggered.",
   inputSchema: RescueTranscriptsInput,

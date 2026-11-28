@@ -8,7 +8,7 @@ import { ProposeThemesInput, ProposeThemesOutput, proposeThemesStep } from "../s
  * Manually triggered.
  */
 export const proposeThemesWorkflow = createWorkflow({
-  id: "Propose Themes",
+  id: "_M_ Propose Themes",
   description: "Propose Themes: one bounded model call proposes grounded themes for a single retained source version (raw_content path and commit).",
   inputSchema: ProposeThemesInput,
   outputSchema: ProposeThemesOutput,

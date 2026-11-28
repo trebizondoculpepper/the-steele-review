@@ -15,10 +15,10 @@ test("the reset pilot registers exactly one workflow, Poll Substack Feeds: the p
     workflow.stepGraph.map((entry) => (entry.type === "step" ? entry.step.id : entry.type)),
     ["poll-substack-feeds", "fetch-substack-content", "extract-new-content", "summarise-new-content"],
   );
-  assert.equal(workflows.proposeThemes!.id, "Propose Themes");
+  assert.equal(workflows.proposeThemes!.id, "_M_ Propose Themes");
   assert.deepEqual(workflows.proposeThemes!.stepGraph.map((e) => (e.type === "step" ? e.step.id : e.type)), ["propose-themes"]);
-  assert.equal(workflows.extractClaims!.id, "Extract Claims");
+  assert.equal(workflows.extractClaims!.id, "_M_ Extract Claims");
   assert.deepEqual(workflows.extractClaims!.stepGraph.map((e) => (e.type === "step" ? e.step.id : e.type)), ["extract-claims"]);
-  assert.equal(workflows.rescueTranscripts!.id, "Rescue Transcripts");
+  assert.equal(workflows.rescueTranscripts!.id, "_M_ Rescue Transcripts");
   assert.deepEqual(workflows.rescueTranscripts!.stepGraph.map((e) => (e.type === "step" ? e.step.id : e.type)), ["rescue-transcripts"]);
 });
