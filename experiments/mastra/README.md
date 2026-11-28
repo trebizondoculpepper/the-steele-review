@@ -119,6 +119,15 @@ The Substack poller owns its source settings (`src/feed/substack-sources.ts`). `
 - **Safety:** nothing outside the namespace is created, written or re-pointed. Nothing is deleted: a rebuild keeps the previous backing index, and a collection removed from Git keeps its index and is reported.
 - **Live test:** `STEELE_TEST_ELASTICSEARCH_URL=http://127.0.0.1:9200 npx tsx --test test/collections-live.test.ts` runs the adapter against a disposable cluster. Never run it against a shared cluster.
 
+### Document schema versions (#983)
+
+Summary, claim, theme and bundle documents carry a `schema` name with a version suffix, such as `source-summary-v2`. Feed records and the collection-index checkpoint carry an integer `schemaVersion` instead (currently `1`). The same rule applies to both forms: bump the version only when the document's contract genuinely changes: a field is added, removed, renamed or given a new meaning. A rewording of a prompt, a new model, or a change in how the document is produced is not a contract change. The combined summary already writes `source-summary-v2`, so no v3 is planned for its current shape.
+
+- **Older versions stay valid.** Code that reads a collection keeps accepting every earlier schema version that was ever written, and the index mapping keeps them indexable. A new version is added to the accepted set; nothing is removed from it.
+- **No blanket migration.** A bump does not rewrite or regenerate existing records. Old records keep their version until their source changes for some other reason.
+- **Replay still reuses completed work.** Before merging a bump, verify that a replay over already-processed sources reuses the existing valid outputs rather than paying to regenerate them.
+- **Three separate version numbers.** The document `schema` version, the collection's `mappingVersion` in `collection.json`, and the source Git revision are independent. Raise `mappingVersion` only when the Elasticsearch mapping must change, and never use either number to stand for a source revision.
+
 ## Git service (#949)
 
 `src/common/git/` is the only place that runs Git. Application modules call typed operations on `GitRepository` and never build Git arguments or import a Git library:
