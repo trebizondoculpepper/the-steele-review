@@ -164,7 +164,7 @@ test("theme operations saved before the shared operation are still reused (revie
   const model = scripted([]);
   const again = await proposeThemes(ref, { repo: h.repo, model });
   assert.equal(model.calls.length, 0);
-  assert.deepEqual(again.themes.map((t) => t.themeId), first.themes.map((t) => t.themeId));
+  assert.deepEqual(again.themes.map((t) => t.proposalId), first.themes.map((t) => t.proposalId));
 });
 
 test("malformed retained word metadata leaves the speaker unknown with a warning, never a failed run (review on #967)", async () => {

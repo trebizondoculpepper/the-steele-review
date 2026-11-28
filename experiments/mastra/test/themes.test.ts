@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { GitRepository } from "../src/common/git/index.js";
 import { ModelError, type ChatModel, type ChatRequest } from "../src/common/model/openrouter.js";
-import { proposeThemes, THEMES_DECLARATION, type OperationMeta, type ThemeProposal } from "../src/themes/propose.js";
+import { proposeThemes, PROPOSALS_DECLARATION, type OperationMeta, type ThemeProposal } from "../src/themes/propose.js";
 import { createProposeThemesStep } from "../src/mastra/steps/propose-themes.js";
 
 const pinned = readFileSync(fileURLToPath(new URL("./fixtures/themes/pinned-article.json", import.meta.url)), "utf8");
@@ -62,10 +62,10 @@ test("proposes grounded themes, saved with source references, stable IDs, prompt
   assert.equal(saved.source.blob, (await h.repo.readFile(h.ref.commit, PATH))!.blob);
   assert.equal(saved.source.textType, "transcript");
   assert.match(saved.prompt, /^theme-proposals-v1@sha256:[0-9a-f]{64}$/);
-  assert.match(saved.themeId, /^[0-9a-f]{16}$/);
+  assert.match(saved.proposalId, /^[0-9a-f]{16}$/);
   const meta = JSON.parse((await h.repo.readText("main", r.themes[0]!.path.replace(/[^/]+\.json$/, "operation.meta")))!.text) as OperationMeta;
-  assert.deepEqual(meta.items, r.themes.map((t) => t.themeId));
-  assert.ok(await h.repo.readText("main", "themes/collection.json"));
+  assert.deepEqual(meta.items, r.themes.map((t) => t.proposalId));
+  assert.ok(await h.repo.readText("main", "theme-proposals/collection.json"));
 });
 
 test("valid proposals are kept when others fail validation", async () => {
@@ -141,13 +141,13 @@ test("a changed source version gets its own operation", async () => {
 
 test("the step is independently runnable, and the themes declaration is valid for the indexer", async () => {
   const { parseDeclaration } = await import("../src/collections/declaration.js");
-  assert.equal(parseDeclaration("themes", JSON.stringify(THEMES_DECLARATION)).mappingVersion, 1);
+  assert.equal(parseDeclaration("theme-proposals", JSON.stringify(PROPOSALS_DECLARATION)).mappingVersion, 1);
   const h = await harness();
   const step = createProposeThemesStep(() => ({ repo: h.repo, model: scripted([JSON.stringify(GOOD)]) }));
   const out = (await (step.execute as (a: unknown) => Promise<{ outcome: string }>)({ inputData: h.ref }));
   assert.equal(out.outcome, "proposed");
   const saved = JSON.parse((await h.repo.readText("main", (out as unknown as { themes: { path: string }[] }).themes[0]!.path))!.text);
-  const declared = Object.keys(THEMES_DECLARATION.mapping.properties);
+  const declared = Object.keys(PROPOSALS_DECLARATION.mapping.properties);
   assert.deepEqual(Object.keys(saved).filter((k) => !declared.includes(k)), []);
 });
 
@@ -222,6 +222,6 @@ test("attempts are reserved before each paid call, so concurrent retries never e
   assert.ok(calls <= MAX_MODEL_ATTEMPTS, `model calls (${calls}) never exceed the bound`);
   const r = await proposeThemes(h.ref, { repo: h.repo, model: scripted([]) });
   assert.equal(r.outcome, "model-failed", "the bound is reached and no further call is made");
-  const meta = JSON.parse((await h.repo.readText("main", r.themes.length ? r.themes[0]!.path : `themes/substack/fixturepub/pinned-episode/${r.operation}/operation.meta`))!.text);
+  const meta = JSON.parse((await h.repo.readText("main", r.themes.length ? r.themes[0]!.path : `theme-proposals/substack/fixturepub/pinned-episode/${r.operation}/operation.meta`))!.text);
   assert.equal(meta.attempts, calls, "every call is counted");
 });

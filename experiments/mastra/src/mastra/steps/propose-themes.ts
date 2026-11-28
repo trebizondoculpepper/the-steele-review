@@ -22,7 +22,7 @@ export const ProposeThemesOutput = z.object({
   outcome: z.enum(["proposed", "partial", "none-valid", "skipped", "model-failed"]),
   reused: z.boolean(),
   reason: z.string().optional(),
-  themes: z.array(z.object({ themeId: z.string(), title: z.string(), path: z.string() })),
+  themes: z.array(z.object({ proposalId: z.string(), title: z.string(), path: z.string() })),
   rejected: z.array(z.object({ rank: z.number(), reason: z.string() })),
   warnings: z.array(z.string()),
   usage: z.object({ promptTokens: z.number().nullable(), completionTokens: z.number().nullable(), costUsd: z.number().nullable() }).nullable(),
