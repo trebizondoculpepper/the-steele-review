@@ -328,6 +328,32 @@ The workflow output lists two things per item:
 
 The summaries collection mapping is version 2, which adds `inputs`.
 
+## Transcript rescue (#954)
+
+**Rescue Transcripts** is a separate, manually triggered workflow; it is never part of Poll Substack Feeds. It handles retained recordings whose publisher-supplied transcript is missing or unusable, for example garbled text, or English speech mis-transcribed as Welsh.
+
+The publisher transcript always comes first. A recording whose supplied transcript passes the English intelligibility check is never transcribed.
+
+For each eligible recording, the step:
+1. downloads the post's audio (`podcast_url`) into memory, following redirects only to known Substack media hosts, and never writes it to disk;
+2. sends the audio to `STEELE_TRANSCRIPTION_MODEL` (default `openai/whisper-large-v3`) through OpenRouter's audio transcription endpoint, with English (`en`) set explicitly and the canonical model key;
+3. runs the same intelligibility check as capture on the result.
+
+Outcomes, recorded in `transcript.rescue` in `article.json`:
+- **`rescued`:** the replacement is intelligible English. `transcript.source` becomes `rescue` and analysis uses the transcript. The replacement segments are saved as `transcript.rescue.raw`, and the supplied original stays in `transcript.raw`. The provenance records the model, the language, the audio upload ID, the audio size and SHA-256, the check, the usage (seconds and cost), and the state of the supplied transcript.
+- **`skipped`:** the replacement is not intelligible English or contains no speech, there is no audio or no duration, or the audio is over a limit. It is not retried, and any replacement is kept for inspection.
+- **`failed`:** a provider failure, or a failed check. Later runs retry it, up to 3 attempts.
+
+Limits:
+- **Per run:** at most `STEELE_RESCUE_MAX_ITEMS` recordings (default 3) and `STEELE_RESCUE_MAX_SECONDS` of audio (default 3600). Configuration can only tighten these. Recordings over the limit are reported as `deferred` and wait for the next run.
+- **Per recording:** a recording longer than 60 minutes, or with audio over 25 MB, is never sent. It is sent inline in a single request.
+
+The workflow takes an optional `paths` list of raw-content records; without one it considers every retained recording. Its output lists each item's outcome, reason, audio duration, cost and commit, plus run totals.
+
+A rescued `article.json` is a new source version, so the next Poll Substack Feeds run extracts claims and themes from it and summarises it (#972). Claims then take their segment times from `transcript.rescue.raw`.
+
+A later re-capture of the same post keeps the rescue while the supplied transcript is still unusable and the audio upload is unchanged. A usable supplied transcript replaces it. The raw-content mapping is version 2, which adds `transcript.source` and the `transcript.rescue` provenance.
+
 ## Deploying a release (#969)
 
 `deploy/release.sh <version>` deploys a published, reviewed ARM64 image (`ghcr.io/trebizondoculpepper/the-steele-review/mastra:<version>`) pinned by its digest. It does not build anything on the host and makes no model calls. It:

@@ -6,6 +6,7 @@ import { MastraStorageExporter, Observability } from "@mastra/observability";
 import { pollSubstackFeedsWorkflow } from "./workflows/poll-substack-feeds.js";
 import { proposeThemesWorkflow } from "./workflows/propose-themes.js";
 import { extractClaimsWorkflow } from "./workflows/extract-claims.js";
+import { rescueTranscriptsWorkflow } from "./workflows/rescue-transcripts.js";
 /**
  * Mastra track of the n8n versus Mastra experiment (#911, #918).
  *
@@ -22,8 +23,13 @@ import { extractClaimsWorkflow } from "./workflows/extract-claims.js";
 
 export const mastra = new Mastra({
   // The reset pilot's workflows, added deliberately: intake (#944, #953) and
-  // the independently runnable extraction steps (#960, #961).
-  workflows: { pollSubstackFeeds: pollSubstackFeedsWorkflow, proposeThemes: proposeThemesWorkflow, extractClaims: extractClaimsWorkflow },
+  // the independently runnable extraction steps (#960, #961) and transcript rescue (#954).
+  workflows: {
+    pollSubstackFeeds: pollSubstackFeedsWorkflow,
+    proposeThemes: proposeThemesWorkflow,
+    extractClaims: extractClaimsWorkflow,
+    rescueTranscripts: rescueTranscriptsWorkflow,
+  },
   storage: new LibSQLStore({
     id: "steele-exp-mastra",
     url: process.env.STEELE_EXP_MASTRA_DB ?? "file:./.data/mastra.db",

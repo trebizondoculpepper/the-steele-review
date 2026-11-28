@@ -123,3 +123,87 @@ export class OpenRouterChat implements ChatModel {
     };
   }
 }
+
+export interface TranscriptionRequest {
+  model: string;
+  audio: Buffer;
+  /** Audio container format, e.g. `mp3`. */
+  format: string;
+  /** ISO-639-1 language, passed explicitly (never auto-detected). */
+  language: string;
+  timeoutMs?: number;
+}
+
+export interface TranscriptionResult {
+  model: string;
+  text: string;
+  /** Timestamped segments, when the provider returns them. */
+  segments: Array<{ start: number; end: number; text: string }>;
+  durationSeconds: number | null;
+  usage: { seconds: number | null; costUsd: number | null };
+}
+
+export interface Transcriber {
+  transcribe(request: TranscriptionRequest): Promise<TranscriptionResult>;
+}
+
+/** Speech-to-text through OpenRouter's audio transcription endpoint (#954). */
+export class OpenRouterTranscriber implements Transcriber {
+  constructor(
+    private readonly keyFile: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  async transcribe(request: TranscriptionRequest): Promise<TranscriptionResult> {
+    const authorization = `Bearer ${readOpenRouterKey(this.keyFile)}`;
+    let res: Response;
+    try {
+      res = await this.fetchImpl("https://openrouter.ai/api/v1/audio/transcriptions", {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(request.timeoutMs ?? 600_000),
+        headers: { authorization, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: request.model,
+          language: request.language,
+          temperature: 0,
+          response_format: "verbose_json",
+          timestamp_granularities: ["segment"],
+          input_audio: { data: request.audio.toString("base64"), format: request.format },
+        }),
+      });
+    } catch {
+      // The request may have been accepted and charged: never retried automatically.
+      throw new ModelError("provider-uncertain", "no response from the transcription provider");
+    }
+    if (res.status === 401 || res.status === 403) throw new ModelError("unauthorised", `provider returned ${res.status}`);
+    if (res.status === 429) throw new ModelError("rate-limited", "provider rate limit");
+    if (!res.ok) throw new ModelError("provider-error", `provider returned ${res.status}`);
+    let body: {
+      model?: string;
+      text?: unknown;
+      duration?: unknown;
+      segments?: unknown;
+      usage?: { seconds?: unknown; cost?: unknown };
+    };
+    try {
+      body = await res.json();
+    } catch {
+      throw new ModelError("provider-uncertain", "unreadable provider response");
+    }
+    if (typeof body.text !== "string") throw new ModelError("provider-error", "no transcript text in the response");
+    const segments = Array.isArray(body.segments)
+      ? body.segments
+          .filter((s): s is { start: number; end: number; text: string } => Boolean(s) && typeof s === "object" && typeof s.start === "number" && typeof s.end === "number" && typeof s.text === "string")
+          .map((s) => ({ start: s.start, end: s.end, text: s.text }))
+      : [];
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    return {
+      model: body.model ?? request.model,
+      text: body.text,
+      segments,
+      durationSeconds: num(body.duration),
+      usage: { seconds: num(body.usage?.seconds), costUsd: num(body.usage?.cost) },
+    };
+  }
+}

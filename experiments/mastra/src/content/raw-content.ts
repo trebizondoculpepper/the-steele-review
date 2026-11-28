@@ -1,4 +1,5 @@
 import type { ConfigReader } from "../common/config/index.js";
+import { declarationOutdated } from "../extraction/operation.js";
 import { GitError, type GitRepository } from "../common/git/index.js";
 import type { ChatModel } from "../common/model/openrouter.js";
 import { CaptureError } from "../capture/substack.js";
@@ -20,7 +21,7 @@ import { fetchArticle, type ArticleRecord } from "./substack-article.js";
 export const RAW_CONTENT = "raw_content";
 
 export const RAW_CONTENT_DECLARATION = {
-  mappingVersion: 1,
+  mappingVersion: 2,
   mapping: {
     dynamic: "strict",
     properties: {
@@ -48,6 +49,9 @@ export const RAW_CONTENT_DECLARATION = {
           original: { type: "keyword", index: false },
           // The check's details are kept in the source but not indexed field by field.
           check: { type: "object", enabled: false },
+          source: { type: "keyword" },
+          // Rescue provenance (#954), kept in the source but not indexed field by field.
+          rescue: { type: "object", enabled: false },
         },
       },
       analysis: { type: "object", properties: { use: { type: "keyword" }, reason: { type: "keyword" } } },
@@ -204,7 +208,7 @@ export async function fetchCommittedItems(refs: readonly CommittedFeedRef[], opt
         { path: `${folder}/article.json`, content: `${JSON.stringify(fetched.record, null, 2)}\n` },
         ...fetched.assets.map((a) => ({ path: `${folder}/${a.file}`, content: a.content })),
       ];
-      if (!head || !(await options.repo.readText(head, declaration)))
+      if (await declarationOutdated(options.repo, head, RAW_CONTENT, RAW_CONTENT_DECLARATION))
         writes.push({ path: declaration, content: `${JSON.stringify(RAW_CONTENT_DECLARATION, null, 2)}\n` });
       // A transcript check that failed is retried by later runs; a completed capture clears the marker.
       const existingMarker = head ? await options.repo.readText(head, `${folder}/${PENDING_FILE}`) : null;
