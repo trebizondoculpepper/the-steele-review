@@ -242,6 +242,25 @@ export async function rescueTranscripts(options: RescueOptions): Promise<RescueR
         continue;
       }
 
+      // Only the check failed last time: re-check the saved transcription instead
+      // of paying for the same transcription again.
+      if (previous?.status === "failed" && previous.reason === "check-failed" && previous.file) {
+        const saved = await options.repo.readText(tip, `${folder}/${previous.file}`);
+        const savedSegments = saved ? (JSON.parse(saved.text) as Array<{ text: string }>) : null;
+        if (savedSegments) {
+          const text = savedSegments.map((x) => String(x.text ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+          const check = text ? await checkTranscript(text, RESCUE_LANGUAGE, options.model, options.checkModelId ?? DEFAULT_CHECK_MODEL) : null;
+          const { languageLabel: _c, ...stored } = check ?? { languageLabel: null };
+          const redo: Omit<TranscriptRescue, "status"> = { ...previous, attempts: previous.attempts + 1, check: check ? (stored as TranscriptRescue["check"]) : null, createdAt: now().toISOString() };
+          delete (redo as { reason?: string }).reason;
+          const outcome = check?.status === "check-failed" ? "failed" : check?.status === "usable" ? "rescued" : "skipped";
+          const reason = outcome === "failed" ? "check-failed" : outcome === "skipped" ? (!text ? "rescue-no-speech" : `rescue-${check?.verdict ?? "unusable"}`) : undefined;
+          const commit = await save({ ...redo, status: outcome, ...(reason ? { reason } : {}) }, [], outcome === "rescued" ? text : undefined);
+          items.push({ path, outcome, ...(reason ? { reason } : {}), durationSeconds: audio.durationSeconds, costUsd: 0, commit });
+          continue;
+        }
+      }
+
       const got = await downloadAudio(audio.url, maxBytes, fetchImpl);
       if ("skip" in got) {
         await skip(got.skip);

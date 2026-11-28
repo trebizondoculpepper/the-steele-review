@@ -468,3 +468,22 @@ test("a rescue of different audio is not carried forward (#954)", async () => {
   assert.equal(after.transcript.status, "unusable");
   assert.equal(after.transcript.rescue, undefined);
 });
+
+test("a rescue is kept through a temporary supplied-transcript outage, and never carried without an upload ID (review on #979)", async () => {
+  const h = harness();
+  const refs = await h.commitFeed(["audio-garbled"]);
+  await fetchCommittedItems(refs, { config: h.config, repo: h.repo, model: fakeModel(), fetch: network().fetch });
+  const folder = itemFolder("substack", "fixturepub", "audio-garbled");
+  const before = await h.read("audio-garbled");
+  const rescue = { status: "rescued" as const, attempts: 1, model: "m", language: "en", audio: { uploadId: "u-104", durationSeconds: 60, bytes: 1, sha256: null }, file: "transcript.rescue.raw", check: null, usage: null, supplied: { status: "unusable" as const, verdict: "garbled" }, createdAt: "2026-11-28T00:00:00.000Z" };
+  const rescued: ArticleRecord = { ...before, transcript: { ...before.transcript, status: "usable", source: "rescue", content: "Rescued text.", rescue }, analysis: { use: "transcript" } };
+  await h.repo.commit({ writes: [{ path: `${folder}/article.json`, content: `${JSON.stringify(rescued, null, 2)}\n` }], message: "rescue" });
+  const base = network().fetch;
+  const outage = (async (input: string | URL, init?: RequestInit) =>
+    String(input).startsWith("https://substackcdn.com/transcripts/") ? new Response("down", { status: 503 }) : base(input, init)) as typeof fetch;
+  await fetchCommittedItems(refs, { config: h.config, repo: h.repo, model: fakeModel(), fetch: outage });
+  const after = await h.read("audio-garbled");
+  assert.equal(after.transcript.source, "rescue");
+  assert.equal(after.transcript.content, "Rescued text.");
+  assert.ok(after.warnings.some((w) => w.startsWith("transcript-")), "the publisher-fetch failure is still recorded");
+});

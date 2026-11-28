@@ -247,3 +247,24 @@ test("the step runs on its own and reports outcomes and cost", async () => {
   assert.deepEqual(out.items.map((i) => i.outcome), ["rescued"]);
   assert.deepEqual(out.totals, { attempted: 1, audioSeconds: 600, costUsd: 0.0012 });
 });
+
+test("when only the check failed, a later run re-checks the saved transcription without transcribing again (review on #979)", async () => {
+  const h = await harness([{ item: "ep1", ...garbled("ep1") }]);
+  const failingCheck: ChatModel = {
+    async complete() {
+      throw new ModelError("provider-error", "500");
+    },
+  };
+  const first = await rescueTranscripts({ repo: h.repo, transcriber: transcriber([{}]), model: failingCheck, fetch: audioHost().fetchImpl });
+  assert.deepEqual(first.items.map((i) => [i.outcome, i.reason]), [["failed", "check-failed"]]);
+  const t = transcriber([]);
+  const host = audioHost();
+  const later = await rescueTranscripts({ repo: h.repo, transcriber: t, model: checker(["intelligible-english"]), fetch: host.fetchImpl });
+  assert.deepEqual(later.items.map((i) => i.outcome), ["rescued"]);
+  assert.equal(t.calls.length, 0, "no second transcription");
+  assert.deepEqual(host.requests, [], "no second download");
+  const record = (await read(h.repo, `${folderOf("ep1")}/article.json`)) as ArticleRecord;
+  assert.equal(record.transcript.source, "rescue");
+  assert.equal(record.transcript.content, SEGMENTS.map((x) => x.text).join("\n"));
+  assert.deepEqual(record.transcript.rescue?.usage, { seconds: 12, costUsd: 0.0012 }, "the original transcription's usage is kept");
+});

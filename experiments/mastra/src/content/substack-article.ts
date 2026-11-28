@@ -316,10 +316,14 @@ export async function fetchArticle(options: FetchOptions): Promise<FetchedArticl
   }
 
   // A rescue of the same audio is carried forward while the supplied transcript is
-  // still not usable, so a re-capture never repeats a paid transcription (#954).
-  // A usable supplied transcript always takes precedence again.
+  // not usable, so a re-capture never repeats a paid transcription (#954). That
+  // includes a temporary failure to fetch or check the supplied transcript (its
+  // warning is kept). The audio must be positively the same upload: without an
+  // upload ID on both sides nothing is carried. A usable supplied transcript
+  // always takes precedence again.
   const carried = options.previous?.transcript?.rescue;
-  if (carried && transcript.status !== "usable" && transcript.status !== "fetch-failed" && transcript.status !== "check-failed" && carried.audio.uploadId === audioUploadId(post)) {
+  const uploadId = audioUploadId(post);
+  if (carried && transcript.status !== "usable" && uploadId !== null && carried.audio.uploadId === uploadId) {
     transcript.rescue = carried;
     if (carried.status === "rescued" && options.previous?.transcript?.source === "rescue" && options.previous.transcript.content) {
       transcript.status = "usable";
