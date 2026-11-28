@@ -242,6 +242,10 @@ export async function rescueTranscripts(options: RescueOptions): Promise<RescueR
         continue;
       }
 
+      // Every item that goes on to a paid call or a download takes a slot of the
+      // run's item allowance first, whatever happens next.
+      totals.attempted += 1;
+
       // Only the check failed last time: re-check the saved transcription instead
       // of paying for the same transcription again.
       if (previous?.status === "failed" && previous.reason === "check-failed" && previous.file) {
@@ -267,7 +271,6 @@ export async function rescueTranscripts(options: RescueOptions): Promise<RescueR
         continue;
       }
       const audioInfo = { ...base.audio, bytes: got.audio.byteLength, sha256: createHash("sha256").update(got.audio).digest("hex") };
-      totals.attempted += 1;
       totals.audioSeconds += audio.durationSeconds;
       let result;
       try {

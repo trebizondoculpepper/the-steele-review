@@ -268,3 +268,12 @@ test("when only the check failed, a later run re-checks the saved transcription 
   assert.equal(record.transcript.content, SEGMENTS.map((x) => x.text).join("\n"));
   assert.deepEqual(record.transcript.rescue?.usage, { seconds: 12, costUsd: 0.0012 }, "the original transcription's usage is kept");
 });
+
+test("re-checks and failed downloads also count toward the run's item limit (review on #979)", async () => {
+  const items = ["a", "b", "c", "d"].map((item) => ({ item, ...garbled(item) }));
+  const h = await harness(items);
+  const down = (async () => new Response(null, { status: 500 })) as unknown as typeof fetch;
+  const r = await rescueTranscripts({ repo: h.repo, transcriber: transcriber([]), model: checker([]), fetch: down });
+  assert.deepEqual(r.items.map((i) => i.outcome), ["error", "error", "error", "deferred"]);
+  assert.equal(r.totals.attempted, 3);
+});
