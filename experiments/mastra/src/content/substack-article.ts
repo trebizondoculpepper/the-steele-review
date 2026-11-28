@@ -86,6 +86,14 @@ export interface ArticleRecord {
     /** Original supplied segments, kept for inspection even when unusable. */
     original: string | null;
     check: Omit<TranscriptCheck, "languageLabel"> | null;
+    /**
+     * Where `content` comes from: the publisher-supplied transcript (the default
+     * when absent), or an English transcription of the audio by the rescue
+     * step (#954). The supplied original stays in `transcript.raw` either way.
+     */
+    source?: "supplied" | "rescue";
+    /** The rescue attempt for a missing or unusable supplied transcript (#954). */
+    rescue?: TranscriptRescue;
   };
   /** What downstream analysis should read, or why it should skip this item. */
   analysis: { use: "article" | "transcript" | "skip"; reason?: string };
@@ -99,6 +107,30 @@ export interface ArticleRecord {
   images: AssetRef[];
   original: { post: string };
   warnings: string[];
+}
+
+/** Provenance of a transcript rescue (#954): what was transcribed, how, and the outcome. */
+export interface TranscriptRescue {
+  /** rescued: the replacement is in use; failed: a provider failure (retried up to the attempt bound); skipped: will not be retried. */
+  status: "rescued" | "failed" | "skipped";
+  reason?: string;
+  attempts: number;
+  model: string;
+  language: string;
+  audio: { uploadId: string | null; durationSeconds: number | null; bytes: number | null; sha256: string | null };
+  /** The replacement transcript's segments, beside article.json. */
+  file: string | null;
+  /** The intelligibility check of the replacement. */
+  check: Omit<TranscriptCheck, "languageLabel"> | null;
+  usage: { seconds: number | null; costUsd: number | null } | null;
+  /** The supplied transcript's state when rescue was attempted. */
+  supplied: { status: ArticleRecord["transcript"]["status"]; verdict: string | null };
+  createdAt: string;
+}
+
+/** The audio upload a rescue is tied to: a rescue of other audio is never carried forward. */
+export function audioUploadId(post: { podcastUpload?: { id?: string } | null; podcast_upload_id?: string | null }): string | null {
+  return post.podcastUpload?.id ?? post.podcast_upload_id ?? null;
 }
 
 export interface FetchedArticle {
@@ -281,6 +313,23 @@ export async function fetchArticle(options: FetchOptions): Promise<FetchedArticl
     const { languageLabel: _label, ...stored } = check;
     transcript = { status: check.status, languageLabel, content: transcriptText, original: "transcript.raw", check: stored };
     if (check.labelMismatch) warnings.push("transcript-language-label-mismatch");
+  }
+
+  // A rescue of the same audio is carried forward while the supplied transcript is
+  // not usable, so a re-capture never repeats a paid transcription (#954). That
+  // includes a temporary failure to fetch or check the supplied transcript (its
+  // warning is kept). The audio must be positively the same upload: without an
+  // upload ID on both sides nothing is carried. A usable supplied transcript
+  // always takes precedence again.
+  const carried = options.previous?.transcript?.rescue;
+  const uploadId = audioUploadId(post);
+  if (carried && transcript.status !== "usable" && uploadId !== null && carried.audio.uploadId === uploadId) {
+    transcript.rescue = carried;
+    if (carried.status === "rescued" && options.previous?.transcript?.source === "rescue" && options.previous.transcript.content) {
+      transcript.status = "usable";
+      transcript.source = "rescue";
+      transcript.content = options.previous.transcript.content;
+    }
   }
 
   let analysis: ArticleRecord["analysis"];

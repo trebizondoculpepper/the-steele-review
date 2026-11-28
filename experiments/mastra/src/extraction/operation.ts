@@ -405,7 +405,7 @@ export async function operationState(repo: GitRepository, commit: string, metaPa
 }
 
 /** True when the committed collection declaration is absent or older than `declaration`. */
-async function declarationOutdated(repo: GitRepository, head: string | null, collection: string, declaration: unknown): Promise<boolean> {
+export async function declarationOutdated(repo: GitRepository, head: string | null, collection: string, declaration: unknown): Promise<boolean> {
   const current = head ? await repo.readText(head, `${collection}/collection.json`) : null;
   if (!current) return true;
   const wanted = (declaration as { mappingVersion?: number }).mappingVersion ?? 0;

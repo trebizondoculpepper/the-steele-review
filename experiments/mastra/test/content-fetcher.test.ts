@@ -236,7 +236,7 @@ test("the raw-content declaration is accepted by the collection indexer, and rec
   const { parseDeclaration } = await import("../src/collections/declaration.js");
   const { RAW_CONTENT_DECLARATION } = await import("../src/content/raw-content.js");
   const parsed = parseDeclaration("raw_content", JSON.stringify(RAW_CONTENT_DECLARATION));
-  assert.equal(parsed.mappingVersion, 1);
+  assert.equal(parsed.mappingVersion, 2);
   const h = harness();
   await fetchCommittedItems(await h.commitFeed(["written-post"]), { config: h.config, repo: h.repo, model: fakeModel(), fetch: network().fetch });
   const r = await h.read("written-post");
@@ -410,4 +410,80 @@ test("a transcript response that is not a segment list stays retryable and keeps
   const folder = itemFolder("substack", "fixturepub", "audio-intelligible");
   assert.equal((await h.repo.readText("main", `${folder}/transcript.raw`))!.text, "{}");
   assert.ok(await h.repo.readText("main", `${folder}/${PENDING_FILE}`));
+});
+
+test("a re-capture keeps a rescued transcript of the same audio, and a usable supplied transcript replaces it (#954)", async () => {
+  const h = harness();
+  const refs = await h.commitFeed(["audio-garbled"]);
+  await fetchCommittedItems(refs, { config: h.config, repo: h.repo, model: fakeModel(), fetch: network().fetch });
+  const folder = itemFolder("substack", "fixturepub", "audio-garbled");
+  const before = await h.read("audio-garbled");
+  const rescued: ArticleRecord = {
+    ...before,
+    transcript: {
+      ...before.transcript,
+      status: "usable",
+      source: "rescue",
+      content: "An intelligible English replacement.",
+      rescue: {
+        status: "rescued",
+        attempts: 1,
+        model: "openai/whisper-large-v3",
+        language: "en",
+        audio: { uploadId: "u-104", durationSeconds: 60, bytes: 10, sha256: "a".repeat(64) },
+        file: "transcript.rescue.raw",
+        check: null,
+        usage: { seconds: 60, costUsd: 0.001 },
+        supplied: { status: "unusable", verdict: "garbled" },
+        createdAt: "2026-11-28T00:00:00.000Z",
+      },
+    },
+    analysis: { use: "transcript" },
+  };
+  await h.repo.commit({ writes: [{ path: `${folder}/article.json`, content: `${JSON.stringify(rescued, null, 2)}\n` }], message: "rescue" });
+
+  // The same post fetched again: the supplied transcript is still garbled.
+  const model = fakeModel();
+  await fetchCommittedItems(refs, { config: h.config, repo: h.repo, model, fetch: network().fetch });
+  const after = await h.read("audio-garbled");
+  assert.equal(after.transcript.source, "rescue");
+  assert.equal(after.transcript.status, "usable");
+  assert.equal(after.transcript.content, "An intelligible English replacement.");
+  assert.equal(after.transcript.rescue?.status, "rescued");
+  assert.deepEqual(after.analysis, { use: "transcript" });
+  assert.equal(model.calls.length, 0, "the unchanged supplied transcript is not checked again");
+});
+
+test("a rescue of different audio is not carried forward (#954)", async () => {
+  const h = harness();
+  const refs = await h.commitFeed(["audio-garbled"]);
+  await fetchCommittedItems(refs, { config: h.config, repo: h.repo, model: fakeModel(), fetch: network().fetch });
+  const folder = itemFolder("substack", "fixturepub", "audio-garbled");
+  const before = await h.read("audio-garbled");
+  const stale = { ...before, transcript: { ...before.transcript, status: "usable", source: "rescue", content: "Old audio.", rescue: { status: "rescued", attempts: 1, model: "m", language: "en", audio: { uploadId: "u-replaced", durationSeconds: 60, bytes: 1, sha256: null }, file: "transcript.rescue.raw", check: null, usage: null, supplied: { status: "unusable", verdict: "garbled" }, createdAt: "2026-11-28T00:00:00.000Z" } } };
+  await h.repo.commit({ writes: [{ path: `${folder}/article.json`, content: `${JSON.stringify(stale, null, 2)}\n` }], message: "rescue of other audio" });
+  await fetchCommittedItems(refs, { config: h.config, repo: h.repo, model: fakeModel(), fetch: network().fetch });
+  const after = await h.read("audio-garbled");
+  assert.equal(after.transcript.source, undefined);
+  assert.equal(after.transcript.status, "unusable");
+  assert.equal(after.transcript.rescue, undefined);
+});
+
+test("a rescue is kept through a temporary supplied-transcript outage, and never carried without an upload ID (review on #979)", async () => {
+  const h = harness();
+  const refs = await h.commitFeed(["audio-garbled"]);
+  await fetchCommittedItems(refs, { config: h.config, repo: h.repo, model: fakeModel(), fetch: network().fetch });
+  const folder = itemFolder("substack", "fixturepub", "audio-garbled");
+  const before = await h.read("audio-garbled");
+  const rescue = { status: "rescued" as const, attempts: 1, model: "m", language: "en", audio: { uploadId: "u-104", durationSeconds: 60, bytes: 1, sha256: null }, file: "transcript.rescue.raw", check: null, usage: null, supplied: { status: "unusable" as const, verdict: "garbled" }, createdAt: "2026-11-28T00:00:00.000Z" };
+  const rescued: ArticleRecord = { ...before, transcript: { ...before.transcript, status: "usable", source: "rescue", content: "Rescued text.", rescue }, analysis: { use: "transcript" } };
+  await h.repo.commit({ writes: [{ path: `${folder}/article.json`, content: `${JSON.stringify(rescued, null, 2)}\n` }], message: "rescue" });
+  const base = network().fetch;
+  const outage = (async (input: string | URL, init?: RequestInit) =>
+    String(input).startsWith("https://substackcdn.com/transcripts/") ? new Response("down", { status: 503 }) : base(input, init)) as typeof fetch;
+  await fetchCommittedItems(refs, { config: h.config, repo: h.repo, model: fakeModel(), fetch: outage });
+  const after = await h.read("audio-garbled");
+  assert.equal(after.transcript.source, "rescue");
+  assert.equal(after.transcript.content, "Rescued text.");
+  assert.ok(after.warnings.some((w) => w.startsWith("transcript-")), "the publisher-fetch failure is still recorded");
 });

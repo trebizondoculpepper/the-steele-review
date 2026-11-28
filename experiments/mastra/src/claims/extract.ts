@@ -169,13 +169,30 @@ function segmentIndex(segments: Segment[]) {
   return spans;
 }
 
+/**
+ * The retained segments file matching the transcript text: the rescue's
+ * replacement (#954) when the record uses it, otherwise the supplied original.
+ */
+async function segmentsFile(repo: GitRepository, ref: SourceRef): Promise<{ text: string; blob: string; name: string } | null> {
+  const folder = ref.path.replace(/\/article\.json$/, "");
+  const article = await repo.readText(ref.commit, ref.path);
+  let name = "transcript.raw";
+  try {
+    const record = article ? (JSON.parse(article.text) as ArticleRecord) : null;
+    if (record?.transcript?.source === "rescue" && record.transcript.rescue?.file) name = record.transcript.rescue.file;
+  } catch {
+    // An unreadable record fails later, in the shared operation.
+  }
+  const raw = await repo.readText(ref.commit, `${folder}/${name}`);
+  return raw ? { ...raw, name } : null;
+}
+
 export async function extractClaims(ref: SourceRef, options: ExtractOptions): Promise<ExtractResult> {
   // The retained transcript segments (if any) give times and speaker labels.
-  const folder = ref.path.replace(/\/article\.json$/, "");
   let segments: Segment[] | null = null;
   // readText returns null for an absent file; any other failure is technical and
   // is raised before the model is called (never treated as missing evidence).
-  const raw = await options.repo.readText(ref.commit, `${folder}/transcript.raw`);
+  const raw = await segmentsFile(options.repo, ref);
   let malformedWords = false;
   if (raw) {
     try {
@@ -304,7 +321,7 @@ export async function extractClaims(ref: SourceRef, options: ExtractOptions): Pr
       branch: options.branch,
       now: options.now,
       // Segment ranges, times and speakers come from transcript.raw: a change to it is a new operation.
-      identityExtra: raw ? `transcript.raw@${raw.blob}` : undefined,
+      identityExtra: raw ? `${raw.name}@${raw.blob}` : undefined,
     },
   );
   const { items, ...rest } = result;
@@ -313,8 +330,8 @@ export async function extractClaims(ref: SourceRef, options: ExtractOptions): Pr
 
 /** The claim operation extractClaims would use for this source and model (no model call). */
 export async function claimOperation(repo: GitRepository, ref: SourceRef, modelId: string = DEFAULT_CLAIM_MODEL) {
-  const raw = await repo.readText(ref.commit, `${ref.path.replace(/\/article\.json$/, "")}/transcript.raw`);
-  return expectedOperation(repo, ref, CLAIMS, PROMPT_NAME, modelId, raw ? `transcript.raw@${raw.blob}` : undefined);
+  const raw = await segmentsFile(repo, ref);
+  return expectedOperation(repo, ref, CLAIMS, PROMPT_NAME, modelId, raw ? `${raw.name}@${raw.blob}` : undefined);
 }
 
 export type { ArticleRecord, SourceRef };
