@@ -282,3 +282,23 @@ test("an existing version-1 summaries declaration is upgraded with the first new
   assert.equal(saved.mappingVersion, 2);
   assert.ok(saved.mapping.properties.inputs);
 });
+
+test("new summaries are labelled source-summary-v2; an existing v1 record with inputs is still reused unchanged (#977)", async () => {
+  const h = await harness();
+  const first = await summariseSource(h.ref, { repo: h.repo, inputs: NONE, model: scripted([JSON.stringify(SUMMARY)]) });
+  const saved = JSON.parse((await h.repo.readText("main", first.summary!.path))!.text) as SourceSummary;
+  assert.equal(saved.schema, "source-summary-v2");
+  const { parseDeclaration } = await import("../src/collections/declaration.js");
+  const mapping = parseDeclaration("summaries", JSON.stringify(SUMMARIES_DECLARATION)).mapping as { properties: Record<string, unknown> };
+  assert.deepEqual(Object.keys(saved).filter((k) => !(k in mapping.properties)), [], "every field is in the existing mapping");
+
+  // A record saved before the label correction: relabel it v1 in place, as on the live host.
+  const v1 = { ...saved, schema: "source-summary-v1" };
+  await h.repo.commit({ writes: [{ path: first.summary!.path, content: `${JSON.stringify(v1, null, 2)}\n` }], message: "legacy v1 label" });
+  const model = scripted([]);
+  const replay = await summariseSource(h.ref, { repo: h.repo, inputs: NONE, model });
+  assert.equal(model.calls.length, 0, "no regeneration for the label");
+  assert.equal(replay.reused, true);
+  assert.equal(replay.summary!.text, SUMMARY.summary);
+  assert.equal(JSON.parse((await h.repo.readText("main", first.summary!.path))!.text).schema, "source-summary-v1", "historical records are unchanged");
+});
