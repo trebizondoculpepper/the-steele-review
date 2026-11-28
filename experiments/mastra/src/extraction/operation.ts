@@ -224,7 +224,9 @@ export async function runOperation<Doc>(spec: OperationSpec<Doc>, ref: SourceRef
       ...docs.map((d) => ({ path: `${folder}/${d.id}.json`, content: `${JSON.stringify(d.doc, null, 2)}\n` })),
       { path: metaPath, content: `${JSON.stringify(full, null, 2)}\n` },
     ];
-    if (!head || !(await options.repo.readText(head, `${spec.collection}/collection.json`)))
+    // The committed declaration is what the indexer reads: write it when absent, and
+    // upgrade it when this code declares a newer mapping version (#972).
+    if (await declarationOutdated(options.repo, head, spec.collection, spec.declaration))
       writes.push({ path: `${spec.collection}/collection.json`, content: `${JSON.stringify(spec.declaration, null, 2)}\n` });
     let commit: string | undefined;
     try {
@@ -400,4 +402,16 @@ export async function operationState(repo: GitRepository, commit: string, metaPa
     return "settled";
   }
   return meta.outcome === "model-failed" && (meta.attempts ?? 0) < MAX_MODEL_ATTEMPTS ? "retryable" : "settled";
+}
+
+/** True when the committed collection declaration is absent or older than `declaration`. */
+async function declarationOutdated(repo: GitRepository, head: string | null, collection: string, declaration: unknown): Promise<boolean> {
+  const current = head ? await repo.readText(head, `${collection}/collection.json`) : null;
+  if (!current) return true;
+  const wanted = (declaration as { mappingVersion?: number }).mappingVersion ?? 0;
+  try {
+    return ((JSON.parse(current.text) as { mappingVersion?: number }).mappingVersion ?? 0) < wanted;
+  } catch {
+    return false;
+  }
 }

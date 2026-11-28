@@ -272,3 +272,13 @@ test("warnings such as source-truncated reach the workflow output (review on #96
   assert.equal(out.summaries[0]!.outcome, "proposed");
   assert.ok(out.summaries[0]!.warnings?.includes("source-truncated"));
 });
+
+test("an existing version-1 summaries declaration is upgraded with the first new summary (review on #973)", async () => {
+  const h = await harness();
+  const v1 = { ...SUMMARIES_DECLARATION, mappingVersion: 1 };
+  await h.repo.commit({ writes: [{ path: "summaries/collection.json", content: JSON.stringify(v1) }], message: "v1 declaration" });
+  await summariseSource(h.ref, { repo: h.repo, inputs: NONE, model: scripted([JSON.stringify(SUMMARY)]) });
+  const saved = JSON.parse((await h.repo.readText("main", "summaries/collection.json"))!.text);
+  assert.equal(saved.mappingVersion, 2);
+  assert.ok(saved.mapping.properties.inputs);
+});
