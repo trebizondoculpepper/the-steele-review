@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
@@ -298,6 +298,45 @@ export class GitRepository {
     return changes;
   }
 
+  /**
+   * Bring the checkout up to date after a commit (#974, #980), for repositories
+   * marked as materialized (`receive.denyCurrentBranch=updateInstead`) whose
+   * checked-out branch is `ref`, and only from a committed state of the branch
+ * (staged local changes are never moved). Under a repository lock, a two-tree
+   * `read-tree -m -u` moves the index and working tree from the index's tree to
+   * the branch's tree. Git refuses that move if it would overwrite a local edit,
+   * and it leaves untracked files alone. It is idempotent: a sync that was
+   * skipped, refused or interrupted is caught up by the next commit. The commit
+   * itself has already landed and is never undone by a failed sync.
+   */
+  private async materialize(ref: string, signal?: AbortSignal): Promise<void> {
+    const marker = (await this.run("config", ["config", "--local", "--default", "refuse", "--get", "receive.denyCurrentBranch"], { signal })).trim();
+    if (marker !== "updateInstead") return;
+    let head: string;
+    try {
+      head = (await this.run("symbolic-ref", ["symbolic-ref", "-q", "HEAD"], { signal })).trim();
+    } catch {
+      return; // A detached checkout is never moved.
+    }
+    if (head !== ref) return;
+    await withRepositoryLock(this.root, async () => {
+      try {
+        const from = (await this.run("write-tree", ["write-tree"], { signal })).trim();
+        const to = (await this.run("rev-parse", ["rev-parse", `${ref}^{tree}`], { signal })).trim();
+        if (from === to) return;
+        // Only move a checkout that sits at a committed state of the branch: an
+        // index with staged local changes matches no commit, and is left alone so
+        // the staged edits are never taken as the baseline and discarded (#981).
+        const recent = (await this.run("log", ["log", "--format=%T", "-n", "200", ref], { signal })).split("\n");
+        const empty = (await this.run("hash-object", ["hash-object", "-t", "tree", "--stdin"], { input: "", signal })).trim();
+        if (from !== empty && !recent.includes(from)) return;
+        await this.run("read-tree", ["read-tree", "-m", "-u", from, to], { signal });
+      } catch {
+        // Local edits (or an unmerged index) block the sync, never the commit.
+      }
+    });
+  }
+
   /** Commit writes and deletes as one commit on a branch, without a working tree. */
   async commit(request: CommitRequest): Promise<CommitResult> {
     const branch = request.branch ?? "main";
@@ -355,30 +394,10 @@ export class GitRepository {
           signal,
         })
       ).trim();
-      // Compare-and-swap: fails if the branch moved since `parent`.
-      const materialized = await this.run(
-        "config",
-        ["config", "--local", "--default", "refuse", "--get", "receive.denyCurrentBranch"],
-        { signal },
-      );
-      if (materialized.trim() === "updateInstead") {
-        try {
-          await this.run(
-            "push",
-            ["push", "--porcelain", `--force-with-lease=${ref}:${parent ?? ""}`, ".", `${commit}:${ref}`],
-            { signal },
-          );
-        } catch (error) {
-          // A lost race (the branch moved since `parent`) is a conflict, as with
-          // update-ref, so callers retry from the new head. Any other rejection,
-          // such as uncommitted edits in the checkout, stays a technical failure.
-          if (error instanceof GitError && error.code === "failed" && (await this.resolve(ref, signal)) !== parent)
-            throw new GitError("conflict", "push", error.exitCode);
-          throw error;
-        }
-      } else {
-        await this.run("update-ref", ["update-ref", "-m", "commit", ref, commit, parent ?? NO_COMMIT], { signal });
-      }
+      // Compare-and-swap: fails if the branch moved since `parent`. This is the
+      // only way a commit lands, so a lost race never touches a checkout (#980).
+      await this.run("update-ref", ["update-ref", "-m", "commit", ref, commit, parent ?? NO_COMMIT], { signal });
+      await this.materialize(ref, signal);
       return { commit, changed: true };
     } finally {
       await rm(index, { force: true });
@@ -398,4 +417,37 @@ function classify(operation: string, error: unknown): GitError {
     return new GitError("not-a-repository", operation, code);
   if (operation === "update-ref" && /cannot lock ref|but expected|is at |\.lock/i.test(message)) return new GitError("conflict", operation, code);
   return new GitError("failed", operation, code);
+}
+
+/** Serialises checkout updates: in this process by a queue, across processes by a lock file. */
+const repositoryQueues = new Map<string, Promise<unknown>>();
+
+async function withRepositoryLock<T>(root: string, work: () => Promise<T>): Promise<T | undefined> {
+  const previous = repositoryQueues.get(root) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(() => withLockFile(join(root, ".git", "steele-materialize.lock"), work));
+  repositoryQueues.set(root, run.catch(() => undefined));
+  return run;
+}
+
+async function withLockFile<T>(path: string, work: () => Promise<T>): Promise<T | undefined> {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      await writeFile(path, String(process.pid), { flag: "wx" });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return work(); // no .git directory (bare): nothing to lock
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      // A lock left by an interrupted process is stale after a minute.
+      const age = await stat(path).then((st) => Date.now() - st.mtimeMs, () => 0);
+      if (age > 60_000) await rm(path, { force: true });
+      else if (Date.now() > deadline) return undefined; // skip: the sync is idempotent, the next commit catches up
+      else await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+  try {
+    return await work();
+  } finally {
+    await rm(path, { force: true });
+  }
 }
