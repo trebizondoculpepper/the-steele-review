@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -153,7 +153,7 @@ test("callers depend only on typed operations: an injected runner sees every Git
   };
   const r = new GitRepository(root, { runner: observing });
   await r.commit({ parent: null, writes: [{ path: "a.json", content: "{}" }], message: "m" });
-  assert.deepEqual(seen, ["read-tree", "hash-object", "update-index", "write-tree", "commit-tree", "update-ref"]);
+  assert.deepEqual(seen, ["read-tree", "hash-object", "update-index", "write-tree", "commit-tree", "config", "update-ref"]);
 });
 
 test("a corrupt object is a technical failure, not absence (review on #950)", async () => {
@@ -205,4 +205,44 @@ test("only src/common/git starts Git: application modules use its typed interfac
   assert.deepEqual(offenders, []);
   const indexer = readFileSync(join(src, "collections", "reconcile.ts"), "utf8");
   assert.match(indexer, /from "\.\.\/common\/git\/index\.js"/, "the collection indexer imports the shared service");
+});
+
+test("materializes committed records and preserves worktree edits", async () => {
+  const { root, git, repo: repository } = repo();
+  git("config", "receive.denyCurrentBranch", "updateInstead");
+  const first = await repository.commit({
+    writes: [{ path: "record.json", content: "one" }],
+    message: "First record",
+  });
+  assert.equal(readFileSync(join(root, "record.json"), "utf8"), "one");
+  assert.equal(git("status", "--porcelain"), "");
+
+  writeFileSync(join(root, "record.json"), "local edit");
+  await gitError(repository.commit({
+    writes: [{ path: "record.json", content: "two" }],
+    message: "Second record",
+  }));
+  assert.equal(await repository.resolve("main"), first.commit);
+  assert.equal(readFileSync(join(root, "record.json"), "utf8"), "local edit");
+});
+
+test("in a materialized repository a lost race is still a conflict, never a lost commit (#974)", async () => {
+  const { root, git, repo: repository } = repo();
+  git("config", "receive.denyCurrentBranch", "updateInstead");
+  const first = await repository.commit({ writes: [{ path: "a.json", content: "1" }], message: "first" });
+  const second = await repository.commit({ parent: first.commit, writes: [{ path: "a.json", content: "2" }], message: "second" });
+  const stale = await gitError(repository.commit({ parent: first.commit, writes: [{ path: "b.json", content: "x" }], message: "stale" }));
+  assert.equal(stale.code, "conflict");
+  assert.equal(await repository.resolve("main"), second.commit);
+  assert.equal(readFileSync(join(root, "a.json"), "utf8"), "2");
+});
+
+test("in a materialized repository the reference-transaction hook still runs after each commit (#974)", async () => {
+  const { root, git, repo: repository } = repo();
+  git("config", "receive.denyCurrentBranch", "updateInstead");
+  const marker = join(root, ".git", "hook-ran");
+  writeFileSync(join(root, ".git", "hooks", "reference-transaction"), `#!/bin/sh\n[ "$1" = committed ] && cat >> "${marker}"\nexit 0\n`, { mode: 0o755 });
+  const r = await repository.commit({ writes: [{ path: "a.json", content: "1" }], message: "first" });
+  assert.match(readFileSync(marker, "utf8"), new RegExp(`${r.commit} refs/heads/main`));
+  assert.equal(git("status", "--porcelain"), "", "the hook's own files stay out of the tree");
 });

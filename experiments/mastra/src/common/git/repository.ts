@@ -19,7 +19,9 @@ import { executableGitRunner, GitError, GitRunFailure, type GitRunner, type GitR
  * Commits use Git plumbing, as the earlier GitArtifactStore did: blobs and a
  * temporary index build a tree from the parent commit, `commit-tree` makes the
  * commit, and a compare-and-swap `update-ref` moves the branch only if it is
- * still at the expected parent. No working tree is touched, a lost race is a
+ * still at the expected parent. Repositories configured for Git’s updateInstead
+ * receive policy use a local push with the same expected parent so Git also
+ * updates the checkout and protects uncommitted edits. A lost race is a
  * `conflict` (never a lost commit), and a change that leaves the tree as it was
  * makes no commit at all.
  *
@@ -354,7 +356,29 @@ export class GitRepository {
         })
       ).trim();
       // Compare-and-swap: fails if the branch moved since `parent`.
-      await this.run("update-ref", ["update-ref", "-m", "commit", ref, commit, parent ?? NO_COMMIT], { signal });
+      const materialized = await this.run(
+        "config",
+        ["config", "--local", "--default", "refuse", "--get", "receive.denyCurrentBranch"],
+        { signal },
+      );
+      if (materialized.trim() === "updateInstead") {
+        try {
+          await this.run(
+            "push",
+            ["push", "--porcelain", `--force-with-lease=${ref}:${parent ?? ""}`, ".", `${commit}:${ref}`],
+            { signal },
+          );
+        } catch (error) {
+          // A lost race (the branch moved since `parent`) is a conflict, as with
+          // update-ref, so callers retry from the new head. Any other rejection,
+          // such as uncommitted edits in the checkout, stays a technical failure.
+          if (error instanceof GitError && error.code === "failed" && (await this.resolve(ref, signal)) !== parent)
+            throw new GitError("conflict", "push", error.exitCode);
+          throw error;
+        }
+      } else {
+        await this.run("update-ref", ["update-ref", "-m", "commit", ref, commit, parent ?? NO_COMMIT], { signal });
+      }
       return { commit, changed: true };
     } finally {
       await rm(index, { force: true });
