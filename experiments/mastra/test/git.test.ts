@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -153,7 +153,7 @@ test("callers depend only on typed operations: an injected runner sees every Git
   };
   const r = new GitRepository(root, { runner: observing });
   await r.commit({ parent: null, writes: [{ path: "a.json", content: "{}" }], message: "m" });
-  assert.deepEqual(seen, ["read-tree", "hash-object", "update-index", "write-tree", "commit-tree", "update-ref"]);
+  assert.deepEqual(seen, ["read-tree", "hash-object", "update-index", "write-tree", "commit-tree", "config", "update-ref"]);
 });
 
 test("a corrupt object is a technical failure, not absence (review on #950)", async () => {
@@ -205,4 +205,23 @@ test("only src/common/git starts Git: application modules use its typed interfac
   assert.deepEqual(offenders, []);
   const indexer = readFileSync(join(src, "collections", "reconcile.ts"), "utf8");
   assert.match(indexer, /from "\.\.\/common\/git\/index\.js"/, "the collection indexer imports the shared service");
+});
+
+test("materializes committed records and preserves worktree edits", async () => {
+  const { root, git, repo: repository } = repo();
+  git("config", "receive.denyCurrentBranch", "updateInstead");
+  const first = await repository.commit({
+    writes: [{ path: "record.json", content: "one" }],
+    message: "First record",
+  });
+  assert.equal(readFileSync(join(root, "record.json"), "utf8"), "one");
+  assert.equal(git("status", "--porcelain"), "");
+
+  writeFileSync(join(root, "record.json"), "local edit");
+  await gitError(repository.commit({
+    writes: [{ path: "record.json", content: "two" }],
+    message: "Second record",
+  }));
+  assert.equal(await repository.resolve("main"), first.commit);
+  assert.equal(readFileSync(join(root, "record.json"), "utf8"), "local edit");
 });
