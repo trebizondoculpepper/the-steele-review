@@ -2,6 +2,7 @@ import type { GitRepository } from "../common/git/index.js";
 import type { ChatModel } from "../common/model/openrouter.js";
 import type { ArticleRecord } from "../content/substack-article.js";
 import {
+  expectedOperation,
   normalise,
   normaliseForQuotes,
   runOperation,
@@ -308,6 +309,12 @@ export async function extractClaims(ref: SourceRef, options: ExtractOptions): Pr
   );
   const { items, ...rest } = result;
   return { ...rest, claims: items.map((i) => ({ claimId: i.id, quote: i.label, path: i.path })) };
+}
+
+/** The claim operation extractClaims would use for this source and model (no model call). */
+export async function claimOperation(repo: GitRepository, ref: SourceRef, modelId: string = DEFAULT_CLAIM_MODEL) {
+  const raw = await repo.readText(ref.commit, `${ref.path.replace(/\/article\.json$/, "")}/transcript.raw`);
+  return expectedOperation(repo, ref, CLAIMS, PROMPT_NAME, modelId, raw ? `transcript.raw@${raw.blob}` : undefined);
 }
 
 export type { ArticleRecord, SourceRef };

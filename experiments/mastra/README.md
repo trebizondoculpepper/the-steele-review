@@ -287,7 +287,7 @@ themes/<platform>/<source>/<item>/<operation>/operation.meta   outcome, rejected
 
 ## Summaries (#962)
 
-Poll Substack Feeds now has a third step, `summarise-new-content`, which runs automatically after the fetcher. For every item captured in this run, meaning a new or changed source version that has been durably saved, one bounded model call writes a short, neutral summary. It uses `source-summary-v1` and `STEELE_SUMMARY_MODEL`, which defaults to `deepseek/deepseek-v4.1-flash`. The summary attributes the source's assertions to the source rather than stating them as fact.
+Poll Substack Feeds now has a third step, `summarise-new-content`, which runs automatically after the fetcher. For every item captured in this run, meaning a new or changed source version that has been durably saved, one bounded model call writes a short, neutral summary. It uses `source-summary-v2` (since #972, see below) and `STEELE_SUMMARY_MODEL`, which defaults to `deepseek/deepseek-v4.1-flash`. The summary attributes the source's assertions to the source rather than stating them as fact.
 
 The step runs on the shared extraction operation. Each summary is saved at `summaries/<platform>/<source>/<item>/<operation>/<summaryId>.json` and records:
 - the original URL;
@@ -304,6 +304,29 @@ What happens in other cases:
 - **A technical error on one item:** reported, and the other items continue.
 - **Replays and interrupted runs:** they reuse the completed summary of the same source version, with no model call.
 - **A changed source version:** gets its own summary.
+
+## Claims and themes before the summary (#972)
+
+Poll Substack Feeds now runs four steps: poll → fetch → `extract-new-content` → `summarise-new-content`. For each captured source version, `extract-new-content` runs the claim extractor (#961) and the theme proposer (#960) in parallel against that exact saved revision. Then the summary step summarises it from three things: the retained text, the validated claims and the validated themes. It uses `source-summary-v2`. The manual **Extract Claims** and **Propose Themes** workflows are unchanged. Claims and themes use `STEELE_CLAIM_MODEL` and `STEELE_THEME_MODEL`.
+
+The two extractors' outcomes are separate, and each is passed to the summary as an input:
+- **Valid result, including an empty one:** `available`, recorded with its operation ID. An empty result is `none-valid` or `skipped`, and the summary prompt shows it as "(none found)".
+- **Failure:** `missing`. This covers a model failure or a technical error. The other extractor's output is still kept and used. The summary is written as a partial summary with the warning `input-missing:claims` or `input-missing:themes`, and the prompt marks that input as unavailable.
+
+The summary's operation identity includes each extraction's operation ID, or `missing`. Each saved summary records `inputs.claims` and `inputs.themes`, each with its status, operation, outcome and the claim or theme IDs it used. Because of this:
+- a replay reuses the completed summary;
+- a summary is never reused once its inputs change;
+- when a failed extractor is retried by a later run and succeeds, the identity changes and a fresh summary replaces the partial one.
+
+An extractor that has used up its 3 attempts is treated as a settled missing input. The partial summary is then final and is not retried on every run.
+
+Later runs re-enter unfinished sources, up to 10 per run, even when the feed brings nothing new. A source is unfinished when an extraction is absent or failed with attempts left, or when the summary for the current identity is absent or failed with attempts left. Completed extractions are reused without a model call.
+
+The workflow output lists two things per item:
+- `extractions`: the outcome, operation, saved claim or theme paths, rejected count, warnings, usage (cost) and time for each extractor;
+- `summaries`: the summary outcome, path, warnings, usage and the extraction operations it used.
+
+The summaries collection mapping is version 2, which adds `inputs`.
 
 ## Deploying a release (#969)
 

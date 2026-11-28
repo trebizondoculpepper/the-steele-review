@@ -1,5 +1,6 @@
 import type { ChatModel } from "../common/model/openrouter.js";
 import {
+  expectedOperation,
   MAX_MODEL_ATTEMPTS,
   MAX_SOURCE_CHARS,
   normalise,
@@ -182,4 +183,9 @@ export async function proposeThemes(ref: SourceRef, options: ProposeOptions): Pr
   );
   const { items, ...rest } = result;
   return { ...rest, themes: items.map((i) => ({ themeId: i.id, title: i.label, path: i.path })) };
+}
+
+/** The theme operation proposeThemes would use for this source and model (no model call). */
+export async function themeOperation(repo: import("../common/git/index.js").GitRepository, ref: SourceRef, modelId: string = DEFAULT_THEME_MODEL) {
+  return expectedOperation(repo, ref, THEMES, PROMPT_NAME, modelId);
 }
