@@ -368,3 +368,36 @@ async function commitWithRetry(
     }
   }
 }
+
+/** Where an operation's metadata lives for a source, prompt, model and extra inputs. */
+export async function expectedOperation(
+  repo: GitRepository,
+  ref: SourceRef,
+  collection: string,
+  promptName: string,
+  modelId: string,
+  identityExtra?: string,
+): Promise<{ operation: string; metaPath: string } | null> {
+  const m = /^raw_content\/([a-z0-9-]+)\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/article\.json$/.exec(ref.path);
+  if (!m) return null;
+  const file = await repo.readText(ref.commit, ref.path);
+  if (!file) return null;
+  const operation = operationId(file.blob, loadWritingPrompt(promptName).identity, modelId, identityExtra);
+  return { operation, metaPath: `${collection}/${m[1]}/${m[2]}/${m[3]}/${operation}/operation.meta` };
+}
+
+/**
+ * The state of a saved operation at `commit`: absent, failed with attempts left
+ * (a later run retries it), or settled (completed, or failed with no attempts left).
+ */
+export async function operationState(repo: GitRepository, commit: string, metaPath: string): Promise<"absent" | "retryable" | "settled"> {
+  const text = await repo.readText(commit, metaPath);
+  if (!text) return "absent";
+  let meta: OperationMeta;
+  try {
+    meta = JSON.parse(text.text) as OperationMeta;
+  } catch {
+    return "settled";
+  }
+  return meta.outcome === "model-failed" && (meta.attempts ?? 0) < MAX_MODEL_ATTEMPTS ? "retryable" : "settled";
+}

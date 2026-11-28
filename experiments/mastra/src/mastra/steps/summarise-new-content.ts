@@ -4,14 +4,17 @@ import { z } from "zod";
 import { GitRepository } from "../../common/git/index.js";
 import { OpenRouterChat } from "../../common/model/openrouter.js";
 import { collectionsRoot } from "../../collections/paths.js";
-import { DEFAULT_SUMMARY_MODEL, summariseSource, unfinishedSummaries, type SummariseOptions } from "../../summaries/summarise.js";
-import { FetchSubstackContentOutput } from "./fetch-substack-content.js";
+import { DEFAULT_SUMMARY_MODEL, summariseSource, type ExtractionInput, type SummariseOptions } from "../../summaries/summarise.js";
+import { ExtractNewContentOutput, type ExtractionSummary } from "./extract-new-content.js";
 
 /**
- * Summarise newly retained content (#962): the third step of Poll Substack
- * Feeds. For every item the fetcher captured in this run (a new or changed,
- * durably saved source version), one bounded model call writes a short neutral
- * summary. Each item's outcome is recorded separately: unavailable input or a
+ * Summarise newly retained content (#962, #972): the last step of Poll
+ * Substack Feeds. For every item the extraction step handled (a newly captured
+ * source version, or an earlier one whose chain was unfinished), one bounded
+ * model call writes a short neutral summary from the source text and the
+ * validated claims and themes of the same revision. A failed extraction is
+ * passed on as a missing input (partial summary, with a warning); a valid
+ * empty extraction is passed on as available and empty. Each item's outcome is recorded separately: unavailable input or a
  * model failure is reported and the other items continue. Replays reuse the
  * completed summary of the same source version without another model call.
  */
@@ -28,13 +31,21 @@ const ItemSummary = z.object({
   totalMs: z.number().optional(),
   /** E.g. source-truncated (only a prefix was summarised) or summary-over-length. */
   warnings: z.array(z.string()).optional(),
-  /** True when this came from an earlier run's unfinished summary, not this run's capture. */
+  /** True when this came from an earlier run's unfinished chain, not this run's capture. */
   retried: z.boolean().optional(),
+  /** Which extraction outputs the summary used: an operation, or missing. */
+  inputs: z.object({ claims: z.string(), themes: z.string() }).optional(),
 });
 
-export const SummariseNewContentOutput = FetchSubstackContentOutput.extend({ summaries: z.array(ItemSummary) });
+export const SummariseNewContentOutput = ExtractNewContentOutput.extend({ summaries: z.array(ItemSummary) });
 
-export function summaryOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): SummariseOptions {
+/** An extraction step result as a summary input: a failure is missing, a valid empty result is available. */
+export function asInput(e: ExtractionSummary): ExtractionInput {
+  if (e.outcome === "error" || e.outcome === "model-failed" || !e.operation) return { status: "missing", reason: e.reason ?? e.outcome, ...(e.operation ? { operation: e.operation } : {}) };
+  return { status: "available", operation: e.operation, outcome: e.outcome, paths: e.paths };
+}
+
+export function summaryOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): Omit<SummariseOptions, "inputs"> {
   const root = collectionsRoot(env);
   if (!root) throw new Error("set STEELE_APP_DIR or STEELE_COLLECTIONS_ROOT");
   return {
@@ -44,29 +55,20 @@ export function summaryOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): Sum
   };
 }
 
-export function createSummariseNewContentStep(options: () => SummariseOptions = () => summaryOptionsFromEnv()) {
+export function createSummariseNewContentStep(options: () => Omit<SummariseOptions, "inputs"> = () => summaryOptionsFromEnv()) {
   return createStep({
     id: "summarise-new-content",
-    description: "Write a short neutral summary of each newly captured source version; replays reuse the saved summary.",
-    inputSchema: FetchSubstackContentOutput,
+    description: "Write a short neutral summary of each newly captured source version from its text and its validated claims and themes; replays reuse the saved summary.",
+    inputSchema: ExtractNewContentOutput,
     outputSchema: SummariseNewContentOutput,
     execute: async ({ inputData }) => {
-      const captured = inputData.fetched
-        .filter((f) => f.status === "captured" && f.path && f.commit)
-        .map((f) => ({ sourceId: f.sourceId, itemId: f.itemId, path: f.path!, commit: f.commit!, retried: false }));
       const summaries: z.infer<typeof ItemSummary>[] = [];
       const opts = options();
-      // Earlier runs' unfinished summaries are retried too, so a transient model
-      // failure is recovered even when the feed brings nothing new.
-      const seen = new Set(captured.map((c) => c.path));
-      for (const ref of await unfinishedSummaries(opts.repo, opts.branch, undefined, opts.modelId ?? DEFAULT_SUMMARY_MODEL)) {
-        if (seen.has(ref.path)) continue;
-        const [, , sourceId, itemId] = ref.path.split("/");
-        captured.push({ sourceId: sourceId ?? "", itemId: itemId ?? "", path: ref.path, commit: ref.commit, retried: true });
-      }
-      for (const item of captured) {
+      for (const item of inputData.extractions) {
+        const inputs = { claims: asInput(item.claims), themes: asInput(item.themes) };
+        const used = { claims: inputs.claims.status === "available" ? inputs.claims.operation : "missing", themes: inputs.themes.status === "available" ? inputs.themes.operation : "missing" };
         try {
-          const r = await summariseSource({ path: item.path, commit: item.commit }, opts);
+          const r = await summariseSource({ path: item.path, commit: item.commit }, { ...opts, inputs });
           summaries.push({
             sourceId: item.sourceId,
             itemId: item.itemId,
@@ -78,10 +80,11 @@ export function createSummariseNewContentStep(options: () => SummariseOptions = 
             totalMs: r.timings.totalMs,
             ...(r.warnings.length ? { warnings: r.warnings } : {}),
             ...(item.retried ? { retried: true } : {}),
+            inputs: used,
           });
         } catch {
           // A technical failure for one item is reported; the others continue.
-          summaries.push({ sourceId: item.sourceId, itemId: item.itemId, outcome: "error", reason: "summary-failed" });
+          summaries.push({ sourceId: item.sourceId, itemId: item.itemId, outcome: "error", reason: "summary-failed", inputs: used });
         }
       }
       return { ...inputData, summaries };
