@@ -121,7 +121,7 @@ The Substack poller owns its source settings (`src/feed/substack-sources.ts`). `
 
 ### Document schema versions (#983)
 
-Each persisted document carries a `schema` name with a version suffix, such as `source-summary-v2`. Bump that version only when the document's contract genuinely changes: a field is added, removed, renamed or given a new meaning. A rewording of a prompt, a new model, or a change in how the document is produced is not a contract change. The combined summary already writes `source-summary-v2`, so no v3 is planned for its current shape.
+Summary, claim, theme and bundle documents carry a `schema` name with a version suffix, such as `source-summary-v2`. Feed records and the collection-index checkpoint carry an integer `schemaVersion` instead (currently `1`). The same rule applies to both forms: bump the version only when the document's contract genuinely changes: a field is added, removed, renamed or given a new meaning. A rewording of a prompt, a new model, or a change in how the document is produced is not a contract change. The combined summary already writes `source-summary-v2`, so no v3 is planned for its current shape.
 
 - **Older versions stay valid.** Code that reads a collection keeps accepting every earlier schema version that was ever written, and the index mapping keeps them indexable. A new version is added to the accepted set; nothing is removed from it.
 - **No blanket migration.** A bump does not rewrite or regenerate existing records. Old records keep their version until their source changes for some other reason.
